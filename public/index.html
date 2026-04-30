@@ -4,8 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Employee QR Management</title>
-    <script src="vendor/tailwindcss.js"></script>
-    <script src="vendor/qrious.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "firebase/app": "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js",
+          "firebase/analytics": "https://www.gstatic.com/firebasejs/10.11.0/firebase-analytics.js",
+          "firebase/firestore": "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js"
+        }
+      }
+    </script>
     <script>
         tailwind.config = {
             theme: {
@@ -45,7 +54,7 @@
                            class="w-full rounded-xl border-2 border-gray-200 p-4 text-lg transition-all duration-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200" required>
                     <input type="email" id="empEmail" placeholder="Email"
                            class="w-full rounded-xl border-2 border-gray-200 p-4 text-lg transition-all duration-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200" required>
-                    <input type="tel" id="empPhone" placeholder="Phone"
+                    <input type="tel" id="empPhone" placeholder="Phone (10 digits)" inputmode="numeric" maxlength="10" pattern="[0-9]{10}"
                            class="w-full rounded-xl border-2 border-gray-200 p-4 text-lg transition-all duration-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200">
                     <button type="submit"
                             class="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 px-8 py-4 text-lg font-semibold text-white shadow-lg transition-all duration-300 hover:-translate-y-1 hover:from-indigo-700 hover:to-purple-700 hover:shadow-xl">
@@ -63,7 +72,7 @@
                 </h3>
                 <div id="employeeList" class="max-h-96 space-y-4 overflow-y-auto"></div>
                 <p class="mt-4 text-sm text-gray-500">
-                    Data stays in this browser via localStorage. For old QR codes, open the app with the same browser and same URL (for example <span class="font-semibold">http://127.0.0.1:5500</span>). New QR downloads also carry employee details inside the QR itself.
+                    Firebase off hone par new QR downloads vCard/contact style me full employee details store karengi, jo kaafi scanners me better show hoti hain. Real-time same-QR updates ke liye <span class="font-semibold">firebase-config.js</span> fill karke <span class="font-semibold">enabled: true</span> aur reachable <span class="font-semibold">publicAppUrl</span> set karo.
                 </p>
             </div>
         </div>
@@ -134,7 +143,7 @@
                        class="w-full rounded-xl border-2 border-gray-200 p-4 transition-all focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200">
                 <input type="email" id="editEmail" placeholder="Email"
                        class="w-full rounded-xl border-2 border-gray-200 p-4 transition-all focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200">
-                <input type="tel" id="editPhone" placeholder="Phone"
+                <input type="tel" id="editPhone" placeholder="Phone (10 digits)" inputmode="numeric" maxlength="10" pattern="[0-9]{10}"
                        class="w-full rounded-xl border-2 border-gray-200 p-4 transition-all focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200">
                 <button type="submit"
                         class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 px-8 py-4 font-semibold text-white shadow-lg transition-all hover:-translate-y-1 hover:from-emerald-600 hover:to-green-700 hover:shadow-xl">
@@ -162,6 +171,6 @@
     </div>
 
     <script src="vendor/jsQR.js"></script>
-    <script src="script.js"></script>
+    <script type="module" src="script.js"></script>
 </body>
 </html>
