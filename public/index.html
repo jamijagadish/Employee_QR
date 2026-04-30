@@ -4,13 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Employee QR Management</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+    <script src="vendor/tailwindcss.js"></script>
+    <script src="vendor/qrious.min.js"></script>
     <script type="importmap">
       {
         "imports": {
           "firebase/app": "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js",
-          "firebase/analytics": "https://www.gstatic.com/firebasejs/10.11.0/firebase-analytics.js",
           "firebase/firestore": "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js"
         }
       }
@@ -31,12 +30,38 @@
             }
         };
     </script>
+
+    <style>
+        body.qr-view #admin-panel          { display: none !important; }
+        body.qr-view #scan-panel           { max-width: 520px; margin: 0 auto; }
+        body.qr-view #startScanBtn         { display: none !important; }
+        body.qr-view #stopScanBtn          { display: none !important; }
+        body.qr-view label[for="qrUpload"] { display: none !important; }
+        body.qr-view #qrUpload             { display: none !important; }
+        body.qr-view #cameraPanel          { display: none !important; }
+        body.qr-view #scanStatus           { display: none !important; }
+        body.qr-view #uploadPreview        { display: none !important; }
+        body.qr-view #scan-heading         { display: none !important; }
+    </style>
+
+    <script>
+        (function () {
+            var params = new URLSearchParams(window.location.search);
+            if (params.get('employeeId') || params.get('empId') || params.get('id')) {
+                document.addEventListener('DOMContentLoaded', function () {
+                    document.body.classList.add('qr-view');
+                    document.title = 'Employee Profile';
+                });
+            }
+        })();
+    </script>
 </head>
 <body class="min-h-screen bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 px-4 py-8">
     <div class="mx-auto grid max-w-7xl grid-cols-1 gap-8 lg:grid-cols-2">
-        <div class="rounded-3xl border border-white/50 bg-white/90 p-8 shadow-2xl backdrop-blur-xl">
+
+        <!-- LEFT: Admin Panel -->
+        <div id="admin-panel" class="rounded-3xl border border-white/50 bg-white/90 p-8 shadow-2xl backdrop-blur-xl">
             <div class="mb-8 text-center">
-              
                 <h1 class="mb-2 bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-3xl font-bold text-transparent">
                     Admin Panel
                 </h1>
@@ -72,13 +97,14 @@
                 </h3>
                 <div id="employeeList" class="max-h-96 space-y-4 overflow-y-auto"></div>
                 <p class="mt-4 text-sm text-gray-500">
-                    Firebase off hone par new QR downloads vCard/contact style me full employee details store karengi, jo kaafi scanners me better show hoti hain. Real-time same-QR updates ke liye <span class="font-semibold">firebase-config.js</span> fill karke <span class="font-semibold">enabled: true</span> aur reachable <span class="font-semibold">publicAppUrl</span> set karo.
+                    Firebase sync is active. The same downloaded QR will open the latest employee details after future edits.
                 </p>
             </div>
         </div>
 
-        <div class="rounded-3xl border border-white/50 bg-white/90 p-8 shadow-2xl backdrop-blur-xl">
-            <div class="mb-8 text-center">
+        <!-- RIGHT: QR Scan & Employee Profile -->
+        <div id="scan-panel" class="rounded-3xl border border-white/50 bg-white/90 p-8 shadow-2xl backdrop-blur-xl">
+            <div id="scan-heading" class="mb-8 text-center">
                 <h1 class="mb-2 bg-gradient-to-r from-green-600 to-emerald-600 bg-clip-text text-3xl font-bold text-transparent">
                     QR Scan & Upload
                 </h1>
@@ -126,15 +152,13 @@
         </div>
     </div>
 
+    <!-- Edit Employee Modal -->
     <div id="employeeModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
         <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-8 shadow-2xl">
             <div class="mb-6 flex items-center justify-between">
                 <h2 id="modalTitle" class="text-2xl font-bold text-gray-800">Employee Details</h2>
-                <button onclick="manager.closeModal()" class="text-3xl text-gray-400 transition-colors hover:text-gray-600">
-                    x
-                </button>
+                <button onclick="manager.closeModal()" class="text-3xl text-gray-400 transition-colors hover:text-gray-600">x</button>
             </div>
-
             <form id="editForm" class="space-y-4">
                 <input type="hidden" id="editEmpId">
                 <input type="text" id="editName" placeholder="Name"
@@ -153,6 +177,7 @@
         </div>
     </div>
 
+    <!-- QR Preview Modal -->
     <div id="qrPreviewModal" onclick="manager.closeQRPreview(event)" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
         <div onclick="event.stopPropagation()" class="w-full max-w-lg rounded-[2rem] border border-white/60 bg-white/95 p-8 shadow-2xl">
             <div class="mb-6 flex items-start justify-between gap-4">
@@ -160,11 +185,8 @@
                     <h2 id="qrPreviewTitle" class="text-2xl font-bold text-slate-900">Employee QR Code</h2>
                     <p id="qrPreviewMeta" class="mt-1 text-sm font-medium text-slate-500">Employee ID</p>
                 </div>
-                <button onclick="manager.closeQRPreview()" class="text-3xl leading-none text-slate-400 transition-colors hover:text-slate-700">
-                    x
-                </button>
+                <button onclick="manager.closeQRPreview()" class="text-3xl leading-none text-slate-400 transition-colors hover:text-slate-700">x</button>
             </div>
-
             <div id="qrPreviewCanvas" class="flex justify-center"></div>
             <p class="mt-6 text-center text-sm text-slate-500">Thumbnail QR par click karte hi yahan bada preview khulega.</p>
         </div>

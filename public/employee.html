@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Employee Profile</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap');
+
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg: #0d0d0f;
+            --surface: #16161a;
+            --border: #2a2a32;
+            --accent: #6c63ff;
+            --accent2: #a78bfa;
+            --text: #e8e8f0;
+            --muted: #6b6b80;
+            --success: #22d3a5;
+        }
+
+        body {
+            font-family: 'DM Sans', sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 24px 16px;
+        }
+
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background:
+                radial-gradient(ellipse 80% 60% at 50% -10%, rgba(108, 99, 255, 0.18) 0%, transparent 70%),
+                radial-gradient(ellipse 50% 40% at 90% 90%, rgba(34, 211, 165, 0.08) 0%, transparent 60%);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        .card {
+            position: relative;
+            z-index: 1;
+            width: 100%;
+            max-width: 420px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            padding: 36px 32px;
+            box-shadow: 0 0 0 1px rgba(108,99,255,0.08), 0 24px 60px rgba(0,0,0,0.5);
+            animation: rise 0.5s cubic-bezier(0.22,1,0.36,1) both;
+        }
+
+        @keyframes rise {
+            from { opacity: 0; transform: translateY(20px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-family: 'DM Mono', monospace;
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--success);
+            background: rgba(34, 211, 165, 0.1);
+            border: 1px solid rgba(34, 211, 165, 0.2);
+            border-radius: 99px;
+            padding: 4px 12px;
+            margin-bottom: 24px;
+        }
+
+        .badge::before {
+            content: '';
+            width: 6px; height: 6px;
+            background: var(--success);
+            border-radius: 50%;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        .avatar {
+            width: 72px; height: 72px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--accent), var(--accent2));
+            display: flex; align-items: center; justify-content: center;
+            font-size: 28px;
+            font-weight: 600;
+            color: white;
+            margin-bottom: 20px;
+            flex-shrink: 0;
+        }
+
+        .emp-name {
+            font-size: 26px;
+            font-weight: 600;
+            color: var(--text);
+            line-height: 1.2;
+            margin-bottom: 4px;
+        }
+
+        .emp-id {
+            font-family: 'DM Mono', monospace;
+            font-size: 12px;
+            color: var(--muted);
+            margin-bottom: 28px;
+        }
+
+        .divider {
+            height: 1px;
+            background: var(--border);
+            margin: 24px 0;
+        }
+
+        .field-list {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .field-label {
+            font-size: 10px;
+            font-weight: 500;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--muted);
+        }
+
+        .field-value {
+            font-size: 15px;
+            color: var(--text);
+            font-weight: 400;
+        }
+
+        .field-value.mono {
+            font-family: 'DM Mono', monospace;
+            font-size: 14px;
+        }
+
+        .field-value a {
+            color: var(--accent2);
+            text-decoration: none;
+        }
+        .field-value a:hover { text-decoration: underline; }
+
+        .updated {
+            font-size: 11px;
+            color: var(--muted);
+            text-align: center;
+            margin-top: 28px;
+        }
+
+        /* Loading state */
+        .skeleton {
+            background: linear-gradient(90deg, var(--border) 25%, #2f2f3c 50%, var(--border) 75%);
+            background-size: 200% 100%;
+            border-radius: 6px;
+            animation: shimmer 1.4s infinite;
+        }
+        @keyframes shimmer {
+            from { background-position: 200% 0; }
+            to   { background-position: -200% 0; }
+        }
+
+        .skel-name  { height: 26px; width: 60%; margin-bottom: 8px; }
+        .skel-id    { height: 14px; width: 30%; margin-bottom: 28px; }
+        .skel-field { height: 14px; width: 80%; }
+        .skel-field2{ height: 14px; width: 55%; }
+
+        /* Error state */
+        .error-icon {
+            font-size: 48px;
+            margin-bottom: 16px;
+            display: block;
+            text-align: center;
+        }
+        .error-title {
+            font-size: 20px;
+            font-weight: 600;
+            text-align: center;
+            margin-bottom: 8px;
+            color: #f87171;
+        }
+        .error-msg {
+            font-size: 14px;
+            color: var(--muted);
+            text-align: center;
+        }
+
+        .org-logo {
+            font-family: 'DM Mono', monospace;
+            font-size: 13px;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--muted);
+            text-align: center;
+            margin-top: 32px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border);
+        }
+    </style>
+</head>
+<body>
+
+<div class="card" id="card">
+    <!-- Loading state shown initially -->
+    <div class="skeleton skel-name"></div>
+    <div class="skeleton skel-id"></div>
+    <div class="divider"></div>
+    <div class="field-list">
+        <div class="skeleton skel-field"></div>
+        <div class="skeleton skel-field2"></div>
+        <div class="skeleton skel-field"></div>
+        <div class="skeleton skel-field2"></div>
+    </div>
+</div>
+
+<script type="importmap">
+{
+    "imports": {
+        "firebase/app": "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js"
+    }
+}
+</script>
+
+<script type="module">
+    import { doc, getDoc } from 'firebase/firestore';
+    import { firebaseSettings, db } from './firebase-config.js';
+    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
+    const EMPLOYEES_COLLECTION = 'employeesById'; // must match script.js
+
+    function getEmployeeId() {
+        const params = new URLSearchParams(window.location.search);
+        return (params.get('employeeId') || params.get('empId') || params.get('id') || '').trim();
+    }
+
+    function initials(name) {
+        return (name || '?')
+            .split(' ')
+            .filter(Boolean)
+            .slice(0, 2)
+            .map(w => w[0].toUpperCase())
+            .join('');
+    }
+
+    function formatDate(iso) {
+        if (!iso) return '';
+        try {
+            return new Date(iso).toLocaleDateString('en-IN', {
+                day: 'numeric', month: 'short', year: 'numeric',
+                hour: '2-digit', minute: '2-digit'
+            });
+        } catch { return iso; }
+    }
+
+    function renderEmployee(emp) {
+        const card = document.getElementById('card');
+        card.innerHTML = `
+            <div class="badge">Verified Employee</div>
+            <div class="avatar">${initials(emp.name)}</div>
+            <div class="emp-name">${emp.name || '—'}</div>
+            <div class="emp-id"># ${emp.empId}</div>
+            <div class="divider"></div>
+            <div class="field-list">
+                <div class="field">
+                    <span class="field-label">Department</span>
+                    <span class="field-value">${emp.department || '—'}</span>
+                </div>
+                <div class="field">
+                    <span class="field-label">Email</span>
+                    <span class="field-value"><a href="mailto:${emp.email}">${emp.email || '—'}</a></span>
+                </div>
+                ${emp.phone ? `
+                <div class="field">
+                    <span class="field-label">Phone</span>
+                    <span class="field-value mono"><a href="tel:${emp.phone}">${emp.phone}</a></span>
+                </div>` : ''}
+            </div>
+            ${emp.updatedAt ? `<p class="updated">Last updated: ${formatDate(emp.updatedAt)}</p>` : ''}
+            <div class="org-logo">Employee Directory</div>
+        `;
+    }
+
+    function renderError(title, msg) {
+        document.getElementById('card').innerHTML = `
+            <span class="error-icon">⚠️</span>
+            <p class="error-title">${title}</p>
+            <p class="error-msg">${msg}</p>
+        `;
+    }
+
+    async function main() {
+        const empId = getEmployeeId();
+
+        if (!empId) {
+            renderError('No Employee ID', 'This QR code does not contain a valid employee ID.');
+            return;
+        }
+
+        // Update page title immediately
+        document.title = `Employee #${empId}`;
+
+        if (!firebaseSettings.enabled || !db) {
+            renderError('Firebase Disabled', 'This page needs Firebase enabled in firebase-config.js.');
+            return;
+        }
+
+        try {
+            const key = encodeURIComponent(empId);
+            const snap = await getDoc(doc(db, EMPLOYEES_COLLECTION, key));
+
+            if (!snap.exists()) {
+                renderError('Employee Not Found', `No record found for ID: ${empId}`);
+                return;
+            }
+
+            const data = snap.data();
+            renderEmployee({ empId, ...data });
+        } catch (err) {
+            console.error(err);
+            renderError('Could Not Load Data', 'Firebase connection failed. Please try again.');
+        }
+    }
+
+    main();
+</script>
+</body>
+</html>

@@ -1,13 +1,11 @@
 import { firebaseSettings, db } from './firebase-config.js';
-import { doc, setDoc, deleteDoc, onSnapshot, collection, getDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 
 class EmployeeQRManager {
     constructor() {
-        this.qrPayloadPrefix = 'EMPQR:';
         this.localStorageKey = 'employees';
         this.employeePath = 'employeesById';
         this.firebaseSettings = firebaseSettings;
-        this.firebase = { doc, setDoc, deleteDoc, onSnapshot, collection, getDoc };
         this.db = db;
         this.employees = this.loadEmployees();
         this.lastLookupValue = '';
@@ -24,8 +22,7 @@ class EmployeeQRManager {
 
     loadEmployees() {
         try {
-            const stored = JSON.parse(localStorage.getItem(this.localStorageKey)) || {};
-            return this.normalizeEmployees(stored);
+            return this.normalizeEmployees(JSON.parse(localStorage.getItem(this.localStorageKey)) || {});
         } catch (error) {
             return {};
         }
@@ -54,10 +51,54 @@ class EmployeeQRManager {
 
     async init() {
         this.bindEvents();
-        await this.initializeFirebase();
         this.renderEmployeeList();
         this.renderUploadPlaceholder();
         this.renderEmployeeFromCurrentUrl();
+        await this.initializeFirebase();
+    }
+
+    async initializeFirebase() {
+        if (!this.firebaseSettings.enabled || !this.db) {
+            return false;
+        }
+
+        try {
+            onSnapshot(
+                collection(this.db, this.employeePath),
+                (snapshot) => {
+                    const employees = {};
+
+                    snapshot.forEach((snapshotDoc) => {
+                        const employee = snapshotDoc.data();
+                        if (!employee || typeof employee !== 'object') {
+                            return;
+                        }
+
+                        const empId = String(employee.empId || decodeURIComponent(snapshotDoc.id)).trim();
+                        if (!empId) {
+                            return;
+                        }
+
+                        employees[empId] = this.buildEmployeeRecord(empId, employee);
+                    });
+
+                    this.employees = employees;
+                    this.saveToLocalStorage();
+                    this.renderEmployeeList();
+                    this.refreshLookupResult();
+                },
+                (error) => {
+                    console.error('Firebase sync failed:', error);
+                    this.showToast('Firebase sync failed. Using saved browser data.', 'error');
+                }
+            );
+
+            return true;
+        } catch (error) {
+            console.error('Firebase setup failed:', error);
+            this.showToast('Firebase could not be started.', 'error');
+            return false;
+        }
     }
 
     bindEvents() {
@@ -79,55 +120,6 @@ class EmployeeQRManager {
         });
     }
 
-    async initializeFirebase() {
-        if (!this.firebaseSettings.enabled) {
-            return false;
-        }
-
-        try {
-
-            await new Promise((resolve) => {
-                this.firebase.onSnapshot(
-                    this.firebase.collection(this.db, this.employeePath),
-                    (snapshot) => {
-                        const employees = {};
-
-                        snapshot.forEach((doc) => {
-                            const employee = doc.data();
-                            if (!employee || typeof employee !== 'object') {
-                                return;
-                            }
-
-                            const empId = String(employee.empId || decodeURIComponent(doc.id)).trim();
-                            if (!empId) {
-                                return;
-                            }
-
-                            employees[empId] = this.buildEmployeeRecord(empId, employee);
-                        });
-
-                        this.employees = employees;
-                        this.saveToLocalStorage();
-                        this.renderEmployeeList();
-                        this.refreshLookupResult();
-                        resolve();
-                    },
-                    (error) => {
-                        console.error('Firebase sync failed:', error);
-                        this.showToast('Firebase sync failed. Using local data.', 'error');
-                        resolve();
-                    }
-                );
-            });
-
-            return true;
-        } catch (error) {
-            console.error('Firebase initialization failed:', error);
-            this.showToast('Firebase connection failed. Using local data.', 'error');
-            return false;
-        }
-    }
-
     sanitizePhoneNumber(value) {
         return String(value || '').replace(/\D/g, '').slice(0, 10);
     }
@@ -137,7 +129,6 @@ class EmployeeQRManager {
             this.showToast('Phone number must be exactly 10 digits.', 'error');
             return false;
         }
-
         return true;
     }
 
@@ -155,13 +146,12 @@ class EmployeeQRManager {
     async saveEmployee(empId, employee) {
         const record = this.buildEmployeeRecord(empId, employee);
 
-        if (this.firebase && this.db) {
-            const key = encodeURIComponent(empId);
+        if (this.firebaseSettings.enabled && this.db) {
             try {
-                await this.firebase.setDoc(this.firebase.doc(this.db, this.employeePath, key), record);
+                await setDoc(doc(this.db, this.employeePath, encodeURIComponent(empId)), record);
             } catch (error) {
-                console.error('Firebase save error:', error);
-                this.showToast('Saved locally, but Firebase sync failed. Please check your Firebase Database Rules.', 'error');
+                console.error('Firebase save failed:', error);
+                this.showToast('Saved in browser, but Firebase sync failed.', 'error');
             }
         }
 
@@ -172,13 +162,12 @@ class EmployeeQRManager {
     }
 
     async deleteEmployeeRecord(empId) {
-        if (this.firebase && this.db) {
-            const key = encodeURIComponent(empId);
+        if (this.firebaseSettings.enabled && this.db) {
             try {
-                await this.firebase.deleteDoc(this.firebase.doc(this.db, this.employeePath, key));
+                await deleteDoc(doc(this.db, this.employeePath, encodeURIComponent(empId)));
             } catch (error) {
-                console.error('Firebase delete error:', error);
-                this.showToast('Deleted locally, but Firebase sync failed. Please check your Firebase Database Rules.', 'error');
+                console.error('Firebase delete failed:', error);
+                this.showToast('Deleted in browser, but Firebase sync failed.', 'error');
             }
         }
 
@@ -231,17 +220,15 @@ class EmployeeQRManager {
     }
 
     buildEmployeeLookupUrl(empId) {
-        const currentUrl = window.location && /^https?:$/.test(window.location.protocol) ? window.location.href : '';
-        const baseUrl = this.firebaseSettings.publicAppUrl || currentUrl;
+        const pageOrigin = window.location && /^https?:$/.test(window.location.protocol) ? window.location.origin : '';
+        const baseUrl = this.firebaseSettings.publicAppUrl || pageOrigin;
 
         if (!baseUrl) {
             return empId;
         }
 
         try {
-            const url = new URL(baseUrl, currentUrl || undefined);
-            url.search = '';
-            url.hash = '';
+            const url = new URL('/employee.html', baseUrl);
             url.searchParams.set('employeeId', empId);
             return url.toString();
         } catch (error) {
@@ -249,10 +236,13 @@ class EmployeeQRManager {
         }
     }
 
+    buildQRPayload(empId) {
+        return this.buildEmployeeLookupUrl(empId);
+    }
+
     extractEmployeeIdFromUrl(value) {
         try {
-            const url = new URL(value);
-            return this.getEmployeeIdFromSearchParams(url.searchParams);
+            return this.getEmployeeIdFromSearchParams(new URL(value).searchParams);
         } catch (error) {
             return '';
         }
@@ -268,62 +258,21 @@ class EmployeeQRManager {
             return;
         }
 
-        this.setScanStatus('Live employee QR link opened. Latest details neeche dikh rahe hain.', 'success');
+        this.setScanStatus('Live employee QR link opened.', 'success');
         this.renderLookupResult(window.location.href);
         document.getElementById('scanResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
-    shouldUseLiveQrPayload() {
-        return Boolean(this.firebase && this.db && this.firebaseSettings.publicAppUrl);
-    }
-
-    buildReadableEmployeePayload(empId) {
-        const employee = this.employees[empId];
-
-        if (!employee) {
-            return empId;
-        }
-
-        return [
-            'BEGIN:VCARD',
-            'VERSION:3.0',
-            `N:${employee.name};;;;`,
-            `FN:${employee.name}`,
-            `ORG:${employee.department}`,
-            'TITLE:Employee',
-            `EMAIL;TYPE=INTERNET:${employee.email}`,
-            `TEL;TYPE=CELL:${employee.phone || ''}`,
-            `NOTE:Employee ID\\: ${empId} | Department\\: ${employee.department}`,
-            'END:VCARD'
-        ].join('\n');
-    }
-
-    buildQRPayload(empId) {
-        if (this.shouldUseLiveQrPayload()) {
-            return this.buildEmployeeLookupUrl(empId);
-        }
-
-        return this.buildReadableEmployeePayload(empId);
-    }
-
     parseVCardPayload(value) {
         const lines = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-
         if (!lines.length || lines[0] !== 'BEGIN:VCARD') {
             return null;
         }
 
-        const parsed = {
-            empId: '',
-            name: '',
-            department: '',
-            email: '',
-            phone: ''
-        };
+        const parsed = { empId: '', name: '', department: '', email: '', phone: '' };
 
         lines.forEach((line) => {
             const separatorIndex = line.indexOf(':');
-
             if (separatorIndex === -1) {
                 return;
             }
@@ -354,11 +303,9 @@ class EmployeeQRManager {
             if (rawKey === 'NOTE') {
                 const empIdMatch = valuePart.match(/Employee ID:\s*([^|]+)/i);
                 const departmentMatch = valuePart.match(/Department:\s*(.+)$/i);
-
                 if (empIdMatch) {
                     parsed.empId = empIdMatch[1].trim();
                 }
-
                 if (departmentMatch && !parsed.department) {
                     parsed.department = departmentMatch[1].trim();
                 }
@@ -376,40 +323,8 @@ class EmployeeQRManager {
         };
     }
 
-    parseReadableQRPayload(value) {
-        const segments = value.split(/\r?\n|\s+\|\s+/).map((line) => line.trim()).filter(Boolean);
-        const fields = { 'employee id': 'empId', name: 'name', department: 'department', email: 'email', phone: 'phone' };
-        const parsed = {};
-
-        segments.filter((segment) => segment.toUpperCase() !== 'EMPLOYEE QR').forEach((line) => {
-            const separatorIndex = line.indexOf(':');
-
-            if (separatorIndex === -1) {
-                return;
-            }
-
-            const key = line.slice(0, separatorIndex).trim().toLowerCase();
-            const valuePart = line.slice(separatorIndex + 1).trim();
-
-            if (fields[key]) {
-                parsed[fields[key]] = valuePart;
-            }
-        });
-
-        if (!parsed.empId) {
-            return null;
-        }
-
-        return {
-            empId: parsed.empId,
-            embeddedEmployee: this.buildEmployeeRecord(parsed.empId, parsed),
-            source: 'readable'
-        };
-    }
-
     parseQRPayload(rawValue) {
         const value = typeof rawValue === 'string' ? rawValue.trim() : '';
-
         if (!value) {
             return null;
         }
@@ -424,39 +339,11 @@ class EmployeeQRManager {
             return vCardPayload;
         }
 
-        const readablePayload = this.parseReadableQRPayload(value);
-        if (readablePayload) {
-            return readablePayload;
-        }
-
-        if (!value.startsWith(this.qrPayloadPrefix)) {
-            return { empId: value, embeddedEmployee: null, source: 'legacy-id' };
-        }
-
-        try {
-            const payload = JSON.parse(value.slice(this.qrPayloadPrefix.length));
-            if (!payload.i) {
-                return null;
-            }
-            return {
-                empId: String(payload.i).trim(),
-                embeddedEmployee: this.buildEmployeeRecord(String(payload.i).trim(), {
-                    name: payload.n || '-',
-                    department: payload.d || '-',
-                    email: payload.e || '-',
-                    phone: payload.p || '',
-                    updatedAt: payload.u || ''
-                }),
-                source: 'embedded'
-            };
-        } catch (error) {
-            return null;
-        }
+        return { empId: value, embeddedEmployee: null, source: 'legacy-id' };
     }
 
     createQRCanvas(empId, size = 80) {
         const canvas = document.createElement('canvas');
-
         new window.QRious({
             element: canvas,
             value: this.buildQRPayload(empId),
@@ -465,14 +352,12 @@ class EmployeeQRManager {
             foreground: '#1f2937',
             level: 'M'
         });
-
         return canvas;
     }
 
     generateQR(empId) {
         const canvas = this.createQRCanvas(empId);
         const employeeItem = document.querySelector(`[data-emp-id="${empId}"] .qr-container`);
-
         if (!employeeItem) {
             return;
         }
@@ -492,13 +377,12 @@ class EmployeeQRManager {
         const employee = this.employees[empId];
         const modal = document.getElementById('qrPreviewModal');
         const canvasContainer = document.getElementById('qrPreviewCanvas');
-
         if (!employee || !modal || !canvasContainer) {
             return;
         }
 
         document.getElementById('qrPreviewTitle').textContent = `${employee.name} QR Code`;
-        document.getElementById('qrPreviewMeta').textContent = `Employee ID: ${empId} - Live QR`;
+        document.getElementById('qrPreviewMeta').textContent = `Employee ID: ${empId} - Live update QR`;
 
         const largeCanvas = this.createQRCanvas(empId, 320);
         largeCanvas.className = 'h-auto w-full max-w-[320px] rounded-3xl bg-white p-4 shadow-2xl';
@@ -516,7 +400,6 @@ class EmployeeQRManager {
 
         const modal = document.getElementById('qrPreviewModal');
         const canvasContainer = document.getElementById('qrPreviewCanvas');
-
         if (!modal || !canvasContainer) {
             return;
         }
@@ -534,16 +417,14 @@ class EmployeeQRManager {
 
         const downloadLink = document.createElement('a');
         const qrCanvas = this.createQRCanvas(empId, 320);
-
         downloadLink.href = qrCanvas.toDataURL('image/png');
         downloadLink.download = `${empId}-qr.png`;
         downloadLink.click();
-        this.showToast('Live QR downloaded successfully.', 'success');
+        this.showToast('Live employee QR downloaded successfully.', 'success');
     }
 
     async deleteEmployee(empId) {
         const employee = this.employees[empId];
-
         if (!employee) {
             this.showToast('Employee not found for deletion.', 'error');
             return;
@@ -555,11 +436,9 @@ class EmployeeQRManager {
 
         try {
             await this.deleteEmployeeRecord(empId);
-
             if (document.getElementById('editEmpId').value === empId) {
                 this.closeModal();
             }
-
             this.showToast('Employee deleted successfully.', 'success');
         } catch (error) {
             console.error('Employee delete failed:', error);
@@ -632,7 +511,6 @@ class EmployeeQRManager {
     showEmployeeDetails(empId) {
         const emp = this.employees[empId];
         const modal = document.getElementById('employeeModal');
-
         if (!emp || !modal) {
             this.showToast('Employee not found.', 'error');
             return;
@@ -692,11 +570,9 @@ class EmployeeQRManager {
     showToast(message, type = 'info') {
         const toast = document.createElement('div');
         const backgroundClass = type === 'success' ? 'bg-green-500' : 'bg-red-500';
-
         toast.className = `fixed right-4 top-4 z-50 translate-x-full rounded-2xl ${backgroundClass} p-6 font-semibold text-white shadow-2xl transition-all duration-300`;
         toast.textContent = message;
         document.body.appendChild(toast);
-
         setTimeout(() => toast.classList.remove('translate-x-full'), 100);
         setTimeout(() => {
             toast.classList.add('translate-x-full');
@@ -711,7 +587,6 @@ class EmployeeQRManager {
     renderUploadPlaceholder() {
         const preview = document.getElementById('uploadPreview');
         const resultDiv = document.getElementById('scanResult');
-
         preview.classList.add('hidden');
         preview.removeAttribute('src');
         this.setScanStatus('Start camera scan or upload a QR image.');
@@ -724,7 +599,6 @@ class EmployeeQRManager {
 
     setScanStatus(message, type = 'info') {
         const status = document.getElementById('scanStatus');
-
         if (!status) {
             return;
         }
@@ -737,6 +611,200 @@ class EmployeeQRManager {
 
         status.className = `w-full max-w-md rounded-2xl border px-4 py-3 text-center text-sm font-medium ${typeClasses[type] || typeClasses.info}`;
         status.textContent = message;
+    }
+
+    refreshLookupResult() {
+        if (!this.lastLookupValue) {
+            return;
+        }
+        this.renderLookupResult(this.lastLookupValue, { remember: false });
+    }
+
+    async fetchEmployeeFromFirestore(empId) {
+        if (!this.firebaseSettings.enabled || !this.db) {
+            return null;
+        }
+
+        try {
+            const snapshot = await getDoc(doc(this.db, this.employeePath, encodeURIComponent(empId)));
+            return snapshot.exists() ? this.buildEmployeeRecord(empId, snapshot.data()) : null;
+        } catch (error) {
+            console.error('Firestore fetch failed:', error);
+            return null;
+        }
+    }
+
+    renderLookupResult(rawValue, options = {}) {
+        if (options.remember !== false) {
+            this.lastLookupValue = rawValue;
+        }
+
+        const parsed = this.parseQRPayload(rawValue);
+        if (!parsed) {
+            this.renderUploadError('QR payload is invalid or unreadable.');
+            return;
+        }
+
+        const localEmployee = this.employees[parsed.empId];
+        if (localEmployee) {
+            this.displayEmployeeLookup(parsed.empId, localEmployee, parsed.source, false, localEmployee);
+            this.setScanStatus(parsed.source === 'link' ? 'Live employee details loaded.' : 'Employee details loaded from synced data.', 'success');
+            return;
+        }
+
+        if (parsed.source === 'link') {
+            this.setScanStatus('Fetching live employee data...', 'info');
+            this.fetchEmployeeFromFirestore(parsed.empId).then((employee) => {
+                if (employee) {
+                    this.displayEmployeeLookup(parsed.empId, employee, 'link', false, null);
+                    this.setScanStatus('Live employee details loaded.', 'success');
+                    return;
+                }
+
+                if (parsed.embeddedEmployee) {
+                    this.displayEmployeeLookup(parsed.empId, parsed.embeddedEmployee, parsed.source, true, null);
+                    this.setScanStatus('Showing data stored inside QR.', 'info');
+                    return;
+                }
+
+                this.renderEmployeeNotFound(parsed);
+            });
+            return;
+        }
+
+        if (parsed.embeddedEmployee) {
+            this.displayEmployeeLookup(parsed.empId, parsed.embeddedEmployee, parsed.source, true, null);
+            this.setScanStatus('Showing data stored inside QR.', 'info');
+            return;
+        }
+
+        this.renderEmployeeNotFound(parsed);
+    }
+
+    displayEmployeeLookup(empId, employee, source, isSnapshotFallback, localEmployee) {
+        const sourceBadge = isSnapshotFallback
+            ? `<div class="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+                    Showing older data stored inside the QR. Download a new QR for live Firebase updates.
+               </div>`
+            : source === 'link'
+                ? `<div class="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+                    This is a live Firebase QR. Future employee edits will appear from the same QR image.
+               </div>`
+                : `<div class="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+                    Data loaded from synced employee records.
+               </div>`;
+
+        document.getElementById('scanResult').innerHTML = `
+            <div class="rounded-3xl border-4 border-green-200 bg-gradient-to-r from-green-50 to-emerald-50 p-8 shadow-xl">
+                <div class="mb-4">
+                    <h3 class="mb-2 text-2xl font-bold text-green-800">Employee Found</h3>
+                    <p class="text-lg font-semibold text-gray-700">ID: ${empId}</p>
+                </div>
+                ${sourceBadge}
+                <div class="space-y-2 text-sm">
+                    <p><span class="font-semibold">Name:</span> ${employee.name}</p>
+                    <p><span class="font-semibold">Dept:</span> ${employee.department}</p>
+                    <p><span class="font-semibold">Email:</span> ${employee.email}</p>
+                    <p><span class="font-semibold">Phone:</span> ${employee.phone || '-'}</p>
+                    <p class="text-xs text-gray-500">Updated: ${this.formatUpdatedAt(employee.updatedAt)}</p>
+                </div>
+                <div class="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <button onclick="manager.showEmployeeDetails('${empId}')" ${localEmployee ? '' : 'disabled'}
+                        class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 px-6 py-3 font-semibold text-white shadow-lg transition-all hover:-translate-y-1 hover:from-emerald-600 hover:to-green-700 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0">
+                        ${localEmployee ? 'Edit Details' : 'Edit from Admin List'}
+                    </button>
+                    <button onclick="manager.downloadEmployeeQR('${empId}')" ${localEmployee ? '' : 'disabled'}
+                        class="w-full rounded-xl bg-slate-900 px-6 py-3 font-semibold text-white shadow-lg transition-all hover:-translate-y-1 hover:bg-slate-800 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0">
+                        ${localEmployee ? 'Download QR' : 'Download from Admin List'}
+                    </button>
+                </div>
+            </div>
+        `;
+    }
+
+    renderEmployeeNotFound(parsed) {
+        const message = parsed.source === 'link'
+            ? `No employee record found in Firebase for ID: ${parsed.empId}.`
+            : `ID: ${parsed.empId} not found.`;
+
+        this.setScanStatus('Employee not found.', 'error');
+        document.getElementById('scanResult').innerHTML = `
+            <div class="rounded-3xl border-4 border-red-200 bg-gradient-to-r from-red-50 to-rose-50 p-8 shadow-xl">
+                <div class="text-center">
+                    <h3 class="mb-2 text-2xl font-bold text-red-800">Employee Not Found</h3>
+                    <p class="text-lg text-red-600">${message}</p>
+                </div>
+            </div>
+        `;
+    }
+
+    renderUploadError(message) {
+        this.setScanStatus(message, 'error');
+        document.getElementById('scanResult').innerHTML = `
+            <div class="rounded-3xl border-4 border-red-200 bg-gradient-to-r from-red-50 to-rose-50 p-8 shadow-xl">
+                <div class="text-center">
+                    <h3 class="mb-2 text-2xl font-bold text-red-800">Upload Error</h3>
+                    <p class="text-lg text-red-600">${message}</p>
+                </div>
+            </div>
+        `;
+    }
+
+    handleQRUpload(event) {
+        const input = event.target;
+        const file = input.files[0];
+        if (!file) {
+            return;
+        }
+
+        if (this.isCameraScanning) {
+            this.stopCameraScan();
+        }
+
+        if (!file.type.startsWith('image/')) {
+            this.renderUploadError('Please upload a valid image file.');
+            input.value = '';
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+                const preview = document.getElementById('uploadPreview');
+                const canvas = document.getElementById('canvas');
+                const ctx = canvas.getContext('2d');
+
+                preview.src = reader.result;
+                preview.classList.remove('hidden');
+                canvas.width = img.naturalWidth || img.width;
+                canvas.height = img.naturalHeight || img.height;
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const code = window.jsQR(imageData.data, imageData.width, imageData.height);
+
+                if (code) {
+                    this.setScanStatus('QR image scan successful.', 'success');
+                    this.renderLookupResult(code.data);
+                } else {
+                    this.renderUploadError('No QR code found in the uploaded image.');
+                }
+
+                input.value = '';
+            };
+            img.onerror = () => {
+                this.renderUploadError('Could not read the selected image.');
+                input.value = '';
+            };
+            img.src = reader.result;
+        };
+        reader.onerror = () => {
+            this.renderUploadError('The selected file could not be loaded.');
+            input.value = '';
+        };
+        reader.readAsDataURL(file);
     }
 
     async startCameraScan() {
@@ -755,7 +823,6 @@ class EmployeeQRManager {
                 video: { facingMode: { ideal: 'environment' } },
                 audio: false
             });
-
             const video = document.getElementById('qrVideo');
             const preview = document.getElementById('uploadPreview');
 
@@ -766,7 +833,6 @@ class EmployeeQRManager {
 
             this.mediaStream = stream;
             this.isCameraScanning = true;
-
             document.getElementById('cameraPanel').classList.remove('hidden');
             document.getElementById('startScanBtn').classList.add('hidden');
             document.getElementById('stopScanBtn').classList.remove('hidden');
@@ -780,12 +846,10 @@ class EmployeeQRManager {
 
     stopCameraScan() {
         this.isCameraScanning = false;
-
         if (this.scanAnimationFrame) {
             cancelAnimationFrame(this.scanAnimationFrame);
             this.scanAnimationFrame = null;
         }
-
         if (this.mediaStream) {
             this.mediaStream.getTracks().forEach((track) => track.stop());
             this.mediaStream = null;
@@ -794,11 +858,10 @@ class EmployeeQRManager {
         const video = document.getElementById('qrVideo');
         video.pause();
         video.srcObject = null;
-
         document.getElementById('cameraPanel').classList.add('hidden');
         document.getElementById('startScanBtn').classList.remove('hidden');
         document.getElementById('stopScanBtn').classList.add('hidden');
-        this.setScanStatus('Camera scan stopped. Aap upload bhi use kar sakte hain.', 'info');
+        this.setScanStatus('Camera scan stopped.', 'info');
     }
 
     scanCameraFrame() {
@@ -820,7 +883,7 @@ class EmployeeQRManager {
 
             if (code) {
                 this.stopCameraScan();
-                this.setScanStatus('QR scan successful. Employee details neeche dikh rahe hain.', 'success');
+                this.setScanStatus('QR scan successful.', 'success');
                 this.renderLookupResult(code.data);
                 this.showToast('QR scanned successfully.', 'success');
                 return;
@@ -828,199 +891,6 @@ class EmployeeQRManager {
         }
 
         this.scanAnimationFrame = requestAnimationFrame(() => this.scanCameraFrame());
-    }
-
-    handleQRUpload(event) {
-        const input = event.target;
-        const file = input.files[0];
-
-        if (!file) {
-            return;
-        }
-
-        if (this.isCameraScanning) {
-            this.stopCameraScan();
-        }
-
-        if (!file.type.startsWith('image/')) {
-            this.renderUploadError('Please upload a valid image file.');
-            input.value = '';
-            return;
-        }
-
-        const reader = new FileReader();
-
-        reader.onload = () => {
-            const img = new Image();
-
-            img.onload = () => {
-                const preview = document.getElementById('uploadPreview');
-                const canvas = document.getElementById('canvas');
-                const ctx = canvas.getContext('2d');
-
-                preview.src = reader.result;
-                preview.classList.remove('hidden');
-                canvas.width = img.naturalWidth || img.width;
-                canvas.height = img.naturalHeight || img.height;
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                const code = window.jsQR(imageData.data, imageData.width, imageData.height);
-
-                if (code) {
-                    this.setScanStatus('QR image scan successful. Employee details neeche dikh rahe hain.', 'success');
-                    this.renderLookupResult(code.data);
-                } else {
-                    this.renderUploadError('No QR code found in the uploaded image.');
-                }
-
-                input.value = '';
-            };
-
-            img.onerror = () => {
-                this.renderUploadError('Could not read the selected image.');
-                input.value = '';
-            };
-
-            img.src = reader.result;
-        };
-
-        reader.onerror = () => {
-            this.renderUploadError('The selected file could not be loaded.');
-            input.value = '';
-        };
-
-        reader.readAsDataURL(file);
-    }
-
-    renderUploadError(message) {
-        this.setScanStatus(message, 'error');
-        document.getElementById('scanResult').innerHTML = `
-            <div class="rounded-3xl border-4 border-red-200 bg-gradient-to-r from-red-50 to-rose-50 p-8 shadow-xl">
-                <div class="text-center">
-                    <h3 class="mb-2 text-2xl font-bold text-red-800">Upload Error</h3>
-                    <p class="text-lg text-red-600">${message}</p>
-                </div>
-            </div>
-        `;
-    }
-
-    refreshLookupResult() {
-        if (!this.lastLookupValue) {
-            return;
-        }
-
-        this.renderLookupResult(this.lastLookupValue, { remember: false });
-    }
-
-    renderLookupResult(rawValue, options = {}) {
-        if (options.remember !== false) {
-            this.lastLookupValue = rawValue;
-        }
-
-        const parsed = this.parseQRPayload(rawValue);
-
-        if (!parsed) {
-            this.renderUploadError('QR payload is invalid or unreadable.');
-            return;
-        }
-
-        this.setScanStatus('Fetching employee data from database...', 'info');
-
-        const localEmployee = this.employees[parsed.empId];
-        const employee = localEmployee || parsed.embeddedEmployee;
-        const isSnapshotFallback = !localEmployee && ['embedded', 'readable'].includes(parsed.source);
-
-        if (employee) {
-            this.displayEmployeeLookup(parsed.empId, employee, parsed.source, isSnapshotFallback, localEmployee);
-            return;
-        }
-
-        if (parsed.source === 'link' && this.firebase && this.db) {
-            this.fetchEmployeeFromFirestore(parsed.empId).then(emp => {
-                if (emp) {
-                    this.displayEmployeeLookup(parsed.empId, emp, 'link', false, false);
-                    this.setScanStatus('Live employee QR loaded from database.', 'success');
-                } else {
-                    this.renderEmployeeNotFound(parsed);
-                }
-            }).catch(err => {
-                console.error('Firestore fetch error:', err);
-                this.renderEmployeeNotFound(parsed);
-            });
-            return;
-        }
-
-        this.renderEmployeeNotFound(parsed);
-    }
-
-    async fetchEmployeeFromFirestore(empId) {
-        try {
-            const key = encodeURIComponent(empId);
-            const docRef = this.firebase.doc(this.db, this.employeePath, key);
-            const docSnap = await this.firebase.getDoc(docRef);
-            if (docSnap.exists()) {
-                return this.buildEmployeeRecord(empId, docSnap.data());
-            }
-            return null;
-        } catch (error) {
-            console.error('Error fetching employee from Firestore:', error);
-            return null;
-        }
-    }
-
-    displayEmployeeLookup(empId, employee, source, isSnapshotFallback, localEmployee) {
-        const sourceBadge = isSnapshotFallback
-            ? `
-                <div class="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-                    Live record current browser mein nahi mila, isliye QR ke andar stored snapshot dikhaya ja raha hai.
-                </div>
-            `
-            : source === 'link'
-                ? `
-                    <div class="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-                        This QR is a live employee link. Future edits Firebase se isi same QR par reflect honge.
-                    </div>
-                `
-                : '';
-
-        document.getElementById('scanResult').innerHTML = `
-            <div class="rounded-3xl border-4 border-green-200 bg-gradient-to-r from-green-50 to-emerald-50 p-8 shadow-xl">
-                <div class="mb-4">
-                    <h3 class="mb-2 text-2xl font-bold text-green-800">Employee Found</h3>
-                    <p class="text-lg font-semibold text-gray-700">ID: ${empId}</p>
-                </div>
-                ${sourceBadge}
-                <div class="space-y-2 text-sm">
-                    <p><span class="font-semibold">Name:</span> ${employee.name}</p>
-                    <p><span class="font-semibold">Dept:</span> ${employee.department}</p>
-                    <p><span class="font-semibold">Email:</span> ${employee.email}</p>
-                    <p><span class="font-semibold">Phone:</span> ${employee.phone || '-'}</p>
-                    <p class="text-xs text-gray-500">Updated: ${this.formatUpdatedAt(employee.updatedAt)}</p>
-                </div>
-                <div class="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <button onclick="manager.showEmployeeDetails('${empId}')" ${localEmployee ? '' : 'disabled'} class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 px-6 py-3 font-semibold text-white shadow-lg transition-all hover:-translate-y-1 hover:from-emerald-600 hover:to-green-700 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0">${localEmployee ? 'Edit Details' : 'Edit Needs Live Record'}</button>
-                    <button onclick="manager.downloadEmployeeQR('${empId}')" ${localEmployee ? '' : 'disabled'} class="w-full rounded-xl bg-slate-900 px-6 py-3 font-semibold text-white shadow-lg transition-all hover:-translate-y-1 hover:bg-slate-800 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0">${localEmployee ? 'Download QR' : 'Download Needs Live Record'}</button>
-                </div>
-            </div>
-        `;
-    }
-
-    renderEmployeeNotFound(parsed) {
-        const notFoundMessage = parsed.source === 'link'
-            ? (this.firebase ? `No employee record found in Firebase for ID: ${parsed.empId}.` : 'This live QR link needs Firebase sync or the same saved browser data.')
-            : `ID: ${parsed.empId}`;
-
-        this.setScanStatus('Employee not found.', 'error');
-        document.getElementById('scanResult').innerHTML = `
-            <div class="rounded-3xl border-4 border-red-200 bg-gradient-to-r from-red-50 to-rose-50 p-8 shadow-xl">
-                <div class="text-center">
-                    <h3 class="mb-2 text-2xl font-bold text-red-800">Employee Not Found</h3>
-                    <p class="text-lg text-red-600">${notFoundMessage}</p>
-                </div>
-            </div>
-        `;
     }
 }
 
